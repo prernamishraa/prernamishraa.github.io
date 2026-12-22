@@ -393,3 +393,54 @@ dialog[data-page=work]{width:min(94vw,820px);max-width:94vw}
 /* Goodreads library: long titles remain within the book spine. */
 .rows button{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .front:before{max-width:88%;padding:12px;text-align:center;overflow-wrap:anywhere;line-height:1.25}
+
+/* Keep the paper palette consistent in mobile browsers. */
+:root{color-scheme:only light}
+html,body{background:#fdfbf6}
+@media(max-width:700px){
+ body:not(.travel){display:block;min-height:100svh}
+ body:not(.travel) header{position:relative;inset:auto;padding:22px 18px 10px;gap:12px;flex-wrap:wrap;font-size:12px;line-height:1.4}
+ body:not(.travel) header span{gap:4px}
+ body:not(.travel) main{width:100%;max-width:540px;margin:0 auto;aspect-ratio:auto;padding:26px 22px max(54px,env(safe-area-inset-bottom));container-type:inline-size}
+ main>section{position:relative;inset:auto;display:flex;justify-content:center;padding:8px 0 42px}
+ #intro{gap:16px;width:100%;max-width:100%}
+ #face{width:112px}
+ .hello{font-size:clamp(34px,8.6vw,49px);height:68px;gap:.2em;justify-content:center;max-width:100%}
+ .signature{min-width:0}
+ #name{line-height:1.3}
+ main>nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:30px 22px;align-items:start}
+ main>nav>[data-page]{position:relative;inset:auto;transform:none;width:100%;min-width:0;min-height:175px;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:14px;font-size:14px;mix-blend-mode:multiply;--r:0deg}
+ main>nav>[data-page] b{width:138px;max-width:100%;flex:none;aspect-ratio:1;transform:rotate(var(--r));filter:none}
+ main>nav>[data-page] span,main>nav>[data-page]:hover span{position:static;transform:none;opacity:1;font:14px/1.35 courier,monospace;white-space:normal;width:100%;text-align:center;min-height:38px;margin:0}
+ main>nav>[data-page=projects]{order:1;--r:-4deg}
+ main>nav>[data-page=writing]{order:2;mix-blend-mode:normal;--r:4deg}
+ main>nav>[data-page=writing] b{width:105px;margin:14px 0 19px}
+ main>nav>[data-page=photos]{order:3}
+ main>nav>[data-page=photos] b{width:46px;aspect-ratio:.305;transform:rotate(-6deg)}
+ main>nav>[data-page=socials]{order:4;--r:5deg}
+ main>nav>[data-page=work]{order:5;--r:-4deg}
+ main>nav>[data-page=food]{order:6;--r:4deg}
+ main>nav>[data-page=chess]{order:7;--r:-3deg}
+ main>nav>[data-page=shelf]{order:8;--r:3deg}
+ main>nav>[data-page=shoes]{order:9;--r:-4deg}
+ main>nav>[data-page=bag]{order:10;--r:4deg}
+ main>nav>[data-page=travel]{order:11;grid-column:1/-1;--r:-4deg}
+ main>nav>[data-page=travel] b{width:150px}
+ main>nav>.deck{order:12;grid-column:1/-1;position:relative;inset:auto;transform:none;width:170px;aspect-ratio:1;justify-self:center;margin:20px 0 64px;mix-blend-mode:normal}
+ .controls{opacity:1;width:250px;top:100%;padding-top:12px;font:14px/1.3 courier}
+ .controls button{width:44px;height:44px}
+ #record strong:before{border-width:9px 0 9px 14px}
+ #record.playing strong:before{border-width:0 4px;height:18px;width:13px}
+ dialog{max-height:88svh;padding:53px 20px 24px}
+ article{font-size:16px}
+ .links{grid-template-columns:1fr}
+ #pick{grid-template-columns:1fr}
+ #pick>*{grid-column:1}
+}
+@media(max-width:360px){
+ body:not(.travel) main{padding-inline:16px}
+ main>nav{gap:26px 14px}
+ main>nav>[data-page] b{width:124px}
+ main>nav>[data-page=photos] b{width:43px}
+ .hello{font-size:32px}
+}
