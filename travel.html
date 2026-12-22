@@ -1,0 +1,25 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Travel · Prerna Mishra</title><link rel="stylesheet" href="style.css"></head>
+<body class="travel"><main class="archive">
+<div class="bar"><a href="./">home</a><a href="/gallery.html">photo album</a></div>
+<h1>Travel</h1><p>places i’ve been, one boarding pass at a time.</p>
+<div class="filters" aria-label="Filter trips"><button aria-pressed="true">all</button><button aria-pressed="false">2026</button><button aria-pressed="false">2025</button></div>
+<div id="tickets"></div>
+</main><script>
+const trips=[
+['Mumbai','BOM','Maharashtra','#296563'],['Wayanad','WYD','Kerala','#606e81'],['Hyderabad','HYD','Telangana','#88796b'],['Chennai','MAA','Tamil Nadu','#787d4e'],['Mysore','MYQ','Karnataka','#706c92'],['Pondicherry','PNY','Puducherry','#996d12'],['Mumbai','BOM','Maharashtra','#853f2c'],['Jaipur','JAI','Rajasthan','#37558b'],['Kolkata','CCU','West Bengal','#a35462'],['Mussoorie','MUS','Uttarakhand','#375e71'],['Dharamshala','','Himachal Pradesh','#915042'],['Lucknow','','Uttar Pradesh','#546349'],['Bengaluru','','Karnataka','#594769'],['Pune','','Maharashtra','#376274'],['Punjab','','India','#905629'],['Landour','','Uttarakhand','#467668']]
+const list=document.querySelector('#tickets')
+trips.forEach(([city,code,state,color],i)=>{
+ const year=i<6?2026:i<10?2025:''
+ const pass=document.createElement('a')
+ pass.href='https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(city+', '+state+(state==='India'?'':', India'))
+ pass.target='_blank';pass.rel='noopener'
+ pass.dataset.year=year;pass.style.backgroundColor=color
+ pass.setAttribute('aria-label',city+' '+year+' · open map')
+ pass.innerHTML='<div><em>Boarding pass</em>'+(year?'<span>year<br><strong>'+year+'</strong></span>':'')+'</div><div class="route"><span>destination<br><b>'+city+'</b></span><svg viewBox="0 0 50 50" aria-hidden="true"><path d="M2 15h4l6 7h9L14 2h5l14 20h11q10 3 0 6H33L19 48h-5l7-20h-9l-6 7H2l3-10Z"/></svg></div><div class="stub"><span>region<br><strong>'+state+'</strong></span><span>pass<br><strong>PM '+String(i+1).padStart(2,'0')+'</strong></span><span>map<br><strong>open</strong></span></div>'
+ list.append(pass)
+})
+document.querySelectorAll('.filters button').forEach(btn=>btn.onclick=()=>{
+ for(const b of btn.parentNode.children)b.setAttribute('aria-pressed',b===btn)
+ for(const p of list.children)p.hidden=btn.textContent!=='all'&&p.dataset.year!==btn.textContent
+})
+</script></body></html>

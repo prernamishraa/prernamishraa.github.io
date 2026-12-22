@@ -1,1 +1,2 @@
-hi!
+# Prerna Mishra
+The static GitHub Pages site is served from the root of this repository. The home page is index.html. The photos, books, artwork, fonts, music controls and chess engine are local assets. Food recommendations use the original database-backed API hosted by the paired Sites deployment. The backend folder records the API and schema for reference. To update the bookshelf, edit books.json and the covers directory. The existing CNAME is retained.
