@@ -405,7 +405,7 @@ async function fillShelf(){
   const list=Array.from(rows.children),position=list.indexOf(button)
   prev.hidden=next.hidden=list.length<2
   root.querySelector('.counter').textContent=(position+1)+' / '+list.length
-  for(const dir of [-1,1])new Image().src=books[list[(position+dir+list.length)%list.length].dataset.index].image
+  for(const dir of [-1,1]){const src=books[list[(position+dir+list.length)%list.length].dataset.index].image;if(src)new Image().src=src}
   selected=button
   reader.hidden=false
   root.parentNode.parentNode.scrollTop=0
@@ -413,7 +413,7 @@ async function fillShelf(){
   volume.querySelector('.binding').textContent=b.title
   volume.querySelector('.back').textContent=b.title+' · '+b.author
   let pic=volume.querySelector('img')
-  pic.hidden=false;pic.onerror=()=>pic.hidden=true;pic.src=b.image
+  pic.hidden=!b.image;pic.onerror=()=>pic.hidden=true;pic.alt=b.title+' cover';if(b.image)pic.src=b.image;else pic.removeAttribute('src')
   pic.parentNode.dataset.title=b.title
   reader.querySelector('.byline').textContent=b.title+' · '+b.author
   reader.querySelector('a').href=b.link
@@ -450,7 +450,7 @@ async function fillShelf(){
   rows.replaceChildren()
   root.querySelectorAll('[data-filter]').forEach(btn=>btn.setAttribute('aria-pressed',btn.dataset.filter===filter))
   books.forEach((b,i)=>{
-   if(filter!=='all'&&b.shelf!==filter)return
+   if(filter==='favorites'?b.rating!==5:filter!=='all'&&b.shelf!==filter)return
    const btn=document.createElement('button')
    btn.dataset.index=i;btn.textContent=b.title;btn.title=b.title+' · '+b.author
    btn.style.backgroundColor=colours[i%8]
@@ -460,6 +460,6 @@ async function fillShelf(){
    rows.append(btn)
   })
  }
- root.querySelectorAll('[data-filter]').forEach(btn=>btn.onclick=()=>draw(btn.dataset.filter))
+ root.querySelectorAll('[data-filter]').forEach(btn=>{const filter=btn.dataset.filter;const count=books.filter(b=>filter==='all'||(filter==='favorites'?b.rating===5:b.shelf===filter)).length;btn.textContent+=' ('+count+')';btn.onclick=()=>draw(filter)})
  draw('all')
 }

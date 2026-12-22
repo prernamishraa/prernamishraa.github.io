@@ -389,3 +389,7 @@ dialog[data-page=work]{width:min(94vw,820px);max-width:94vw}
 .cv li{margin:0 0 9px}
 .about-question{color:#ae3930}
 @media(max-width:480px){.cv-role{display:block}.cv-role span{display:block;text-align:left;margin:2px 0 6px}.cv{font-size:14px}}
+
+/* Goodreads library: long titles remain within the book spine. */
+.rows button{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.front:before{max-width:88%;padding:12px;text-align:center;overflow-wrap:anywhere;line-height:1.25}
