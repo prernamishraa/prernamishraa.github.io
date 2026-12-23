@@ -174,6 +174,45 @@ function board(){
  }
  read(true)
 }
+// Move the photographed irises inside fixed eyelid contours, before rotating the head.
+function eyePatch(texture){
+ const surface=document.createElement('canvas')
+ surface.width=160;surface.height=32
+ const ctx=surface.getContext('2d')
+ ctx.drawImage(texture,-280,-184)
+ const original=ctx.getImageData(0,0,160,32).data
+ const rgba=new Uint8Array(original)
+ const clamp=n=>Math.max(0,Math.min(1,n))
+ const mask=[]
+ for(const [cx,cy,rx,ry,slope,light] of [[308,196.8,21,4.9,.065,1],[400,201,19.5,4.5,.08,.77]]){
+  for(let y=0;y<32;y++)for(let x=0;x<160;x++){
+   const dx=x+280.5-cx,dy=y+184.5-cy
+   const t=dx/rx,h=ry*(1-t*t)
+   const height=dy-slope*dx-1.2*t*t
+   const alpha=clamp((h-Math.abs(height)+.45)/1.45)
+   if(alpha>0)mask.push({x,y,dx,dy,alpha,brightness:light*(.91-.43*t*t+.066*height)})
+  }
+ }
+ return (gx,gy)=>{
+  const sx=gx*8.4,sy=gy*3.1
+  for(const {x,y,dx,dy,alpha,brightness} of mask){
+   const r=Math.hypot(dx-sx,dy-sy)
+   const iris=clamp((9.7-r)/1.3)
+   const u=x-sx,v=y-sy
+   const a=Math.floor(u),b=Math.floor(v),fx=u-a,fy=v-b
+   const dest=(y*160+x)*4,src=(b*160+a)*4
+   for(let c=0;c<3;c++){
+    const j=src+c
+    const sample=(original[j]*(1-fx)+original[j+4]*fx)*(1-fy)+(original[j+640]*(1-fx)+original[j+644]*fx)*fy
+    const white=(c===0?199:c===1?183:162)*brightness
+    const rim=clamp((Math.abs(dy-sy)-3)/2)
+    const color=white*(1-iris)+iris*(Math.min(sample,105)*(1-rim)+[49,33,26][c]*rim)
+    rgba[dest+c]=Math.round(original[dest+c]*(1-alpha)+color*alpha)
+   }
+  }
+  return rgba
+ }
+}
 // Horizontal sections of a photo-textured bust. Coordinates in portrait pixels.
 // Rasterize a lighter version of the same head on devices without WebGL.
 function softwareHead(canvas,texture){
@@ -185,7 +224,8 @@ function softwareHead(canvas,texture){
  const output=ctx.createImageData(size,size),pixels=new Uint32Array(output.data.buffer)
  const {vertices:v,indices:idx}=portraitMesh(96,90)
  const p=new Float32Array(v.length),depth=new Float32Array(size*size)
- return (horizontal,vertical,bx,by)=>{
+ return (horizontal,vertical,bx,by,patch)=>{
+  const eyes=new Uint32Array(patch.buffer)
   depth.fill(-1000);pixels.fill(0)
   for(let i=0;i<v.length;i+=7){
    const w=v[i+5],lean=v[i+6]
@@ -211,7 +251,12 @@ function softwareHead(canvas,texture){
     if(z<=depth[k])continue
     const u=Math.min(255,Math.round((v[a]*n+v[b]*l+v[c]*m)*.4))
     const t=Math.min(255,Math.round((v[a+1]*n+v[b+1]*l+v[c+1]*m)*.4))
-    pixels[k]=source[t*size+u];depth[k]=z
+    if(t>=73&&t<=87&&u>=111&&u<=177){
+     const ex=Math.floor(v[a]*n+v[b]*l+v[c]*m)-280
+     const ey=Math.floor(v[a+1]*n+v[b+1]*l+v[c+1]*m)-184
+     pixels[k]=ex>=0&&ex<160&&ey>=0&&ey<32?eyes[ey*160+ex]:source[t*size+u]
+    }else pixels[k]=source[t*size+u]
+    depth[k]=z
    }
   }
   ctx.putImageData(output,0,0)
@@ -290,11 +335,7 @@ function initPortrait(){
    precision mediump float;uniform sampler2D photo;uniform mediump vec2 gaze;
    varying mediump vec2 tex;
    void main(){
-    vec2 p=tex*640.;
-    vec2 e=p.x<355.?vec2(309.,197.):vec2(402.,201.);
-    vec2 d=(p-e)/vec2(16.,5.5);
-    vec2 st=tex-gaze*vec2(.004,.0017)*(1.-smoothstep(.3,1.25,length(d)));
-    vec4 c=texture2D(photo,st);
+    vec4 c=texture2D(photo,tex);
     if(c.a<.12)discard;
     gl_FragColor=c;
    }`)
@@ -312,11 +353,13 @@ function initPortrait(){
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR)
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true)
   gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,texture)
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false)
   gl.enable(gl.DEPTH_TEST)
   gl.frontFace(gl.CW);gl.enable(gl.CULL_FACE)
   const body=gl.getUniformLocation(program,'body')
   const gaze=gl.getUniformLocation(program,'gaze')
-  return (x,y,bx,by)=>{
+  return (x,y,bx,by,patch)=>{
+   gl.texSubImage2D(gl.TEXTURE_2D,0,280,184,160,32,gl.RGBA,gl.UNSIGNED_BYTE,patch)
    gl.uniform2f(body,bx,by)
    gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.uniform2f(gaze,x,y)
    gl.drawElements(gl.TRIANGLES,mesh.indices.length,gl.UNSIGNED_SHORT,0)
@@ -325,13 +368,17 @@ function initPortrait(){
  function setup(texture){
   const render=gl?gpu(texture):softwareHead(canvas,texture)
   let x=0,y=0,tx=0,ty=0,bx=0,by=0,frame=0,last=0
-  const draw=()=>render(x,y,bx,by)
+  const eyes=eyePatch(texture)
+  let gx=0,gy=0
+  const draw=()=>render(x,y,bx,by,eyes(gx,gy))
   function animate(t){
    const dt=Math.min(45,t-(last||t-16))
    const gain=1-Math.exp(-dt/104),follow=1-Math.exp(-dt/145)
+   const glance=1-Math.exp(-dt/42)
+   gx+=(Math.tanh(tx*2.2)-gx)*glance;gy+=(Math.tanh(ty*2)-gy)*glance
    last=t;x+=(tx-x)*gain;y+=(ty-y)*gain
    bx+=(x-bx)*follow;by+=(y-by)*follow
-   if(motion.matches)x=y=bx=by=0
+   if(motion.matches)gx=gy=x=y=bx=by=0
    draw();frame=Math.abs(tx-x)+Math.abs(ty-y)+Math.abs(tx-bx)+Math.abs(ty-by)>.002?requestAnimationFrame(animate):0
   }
   function aim(u,v){
