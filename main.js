@@ -175,7 +175,37 @@ function board(){
  read(true)
 }
 function initPortrait(){
- const face=$('#face');face.style.borderRadius='22%';face.style.overflow='hidden'
+ const face=$('#face')
+ face.style.borderRadius='22%'
+ face.style.overflow='hidden'
+ face.style.transformOrigin='50% 65%'
+ face.style.willChange='transform'
+ let x=0,y=0,tx=0,ty=0,frame=0,last=0
+ function animate(t){
+  const gain=1-Math.exp(-Math.min(40,t-(last||t-16))/110)
+  last=t;x+=(tx-x)*gain;y+=(ty-y)*gain
+  face.style.transform='perspective(650px) rotateX('+(-y*14)+'deg) rotateY('+(x*22)+'deg) rotateZ('+(x*3)+'deg)'
+  if(Math.abs(tx-x)+Math.abs(ty-y)>.001)frame=requestAnimationFrame(animate)
+  else frame=0
+ }
+ function aim(u,v){
+  tx=motion.matches?0:u;ty=motion.matches?0:v
+  if(!frame){last=0;frame=requestAnimationFrame(animate)}
+ }
+ function follow(e){
+  if(modal.open||e.pointerType==='touch')return
+  const box=face.getBoundingClientRect()
+  aim(Math.tanh((e.clientX-box.x-box.width/2)/(box.width*1.7)),Math.tanh((e.clientY-box.y-box.height/2)/(box.height*1.7)))
+ }
+ function center(){aim(0,0)}
+ window.addEventListener('pointermove',follow,{passive:true})
+ document.documentElement.addEventListener('pointerleave',center)
+ window.addEventListener('blur',center)
+ motion.addEventListener('change',center)
+ const intro=$('#intro')
+ intro.addEventListener('pointerdown',e=>{if(e.pointerType==='touch')aim(.55,-.2)},{passive:true})
+ intro.addEventListener('pointerup',e=>{if(e.pointerType==='touch')center()},{passive:true})
+ intro.addEventListener('pointercancel',center,{passive:true})
 }
 initPortrait()
 const lib=document.createElement('script')
