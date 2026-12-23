@@ -185,14 +185,15 @@ function softwareHead(canvas,texture){
  const output=ctx.createImageData(size,size),pixels=new Uint32Array(output.data.buffer)
  const {vertices:v,indices:idx}=portraitMesh(96,90)
  const p=new Float32Array(v.length),depth=new Float32Array(size*size)
- return (horizontal,vertical)=>{
+ return (horizontal,vertical,bx,by)=>{
   depth.fill(-1000);pixels.fill(0)
   for(let i=0;i<v.length;i+=7){
-   const yaw=horizontal*.34*v[i+5],pitch=vertical*.205*v[i+5]
+   const w=v[i+5],lean=v[i+6]
+   const yaw=horizontal*.32*w+bx*.14*(1-w),pitch=vertical*.19*w+by*.08*(1-w)
    const x=v[i]-327,y=v[i+1]-221,z=v[i+2]-12
    const q=z*Math.cos(yaw)-x*Math.sin(yaw)
-   p[i]=(x*Math.cos(yaw)+z*Math.sin(yaw)+327)*.4
-   p[i+1]=(y*Math.cos(pitch)+q*Math.sin(pitch)+221)*.4
+   p[i]=(x*Math.cos(yaw)+z*Math.sin(yaw)+327+bx*lean*21)*.4
+   p[i+1]=(y*Math.cos(pitch)+q*Math.sin(pitch)+221+lean*(by*9+bx*x*.033))*.4
    p[i+2]=q*Math.cos(pitch)-y*Math.sin(pitch)
   }
   for(let i=0;i<idx.length;i+=3){
@@ -227,7 +228,7 @@ function portraitMesh(cols=192,rows=180){
   const k=Math.max(1,profile.findIndex(r=>r[0]>=y)),a=profile[k-1],b=profile[k]
   const [,cx,r,w,d]=a.map((v,i)=>v+(b[i]-v)*(y-a[0])/(b[0]-a[0]))
   for(let i=0;i<=cols;i++){
-   const theta=(i/cols-.5)*Math.PI*2,front=Math.cos(theta),x=cx+r*Math.sin(theta)
+   const theta=(i/cols-.5)*Math.PI,front=Math.cos(theta),x=cx+r*Math.sin(theta)
    const u=x-349,v=y-205
    let z=front*(Math.min(135,r*.87))
    if(front>0){
@@ -247,7 +248,9 @@ function portraitMesh(cols=192,rows=180){
    const head=1-smooth((y-330)/155),hair=1-smooth((y-275)/215)
    const skin=smooth((118-Math.abs(u))/35)
    const weight=skin*head+(1-skin)*hair*.72
-   vertices.push(x,y,z,x/640,y/640,weight,front)
+   // The upper body leans around a pivot below the shoulders.
+   const lean=1-smooth((y-375)/290)*.92
+   vertices.push(x,y,z,x/640,y/640,weight,lean)
    if(i<cols&&j<rows){
     const n=j*(cols+1)+i
     indices.push(n,n+1,n+cols+1,n+1,n+cols+2,n+cols+1)
@@ -262,7 +265,7 @@ function initPortrait(){
  const canvas=document.createElement('canvas')
  canvas.width=canvas.height=360
  canvas.style.cssText='inset:0;width:100%;height:100%;opacity:0;pointer-events:none'
- const gl=canvas.getContext('webgl',{alpha:true,antialias:true,premultipliedAlpha:false})
+ const gl=canvas.getContext('webgl',{alpha:true,antialias:true,premultipliedAlpha:true})
  const program=gl?.createProgram()
  function shader(kind,source){
   const s=gl.createShader(kind);gl.shaderSource(s,source);gl.compileShader(s)
@@ -271,19 +274,21 @@ function initPortrait(){
  }
  function gpu(texture){
   shader(gl.VERTEX_SHADER,`
-   attribute vec3 pos;attribute vec2 uv;attribute float weight,side;
-   uniform mediump vec2 gaze;varying mediump vec2 tex;varying mediump float shade;
+   attribute vec3 pos;attribute vec2 uv;attribute float weight,lean;uniform vec2 body;
+   uniform mediump vec2 gaze;varying mediump vec2 tex;
    void main(){
-    float yaw=gaze.x*.34*weight, pitch=gaze.y*.205*weight;
+    float yaw=gaze.x*.32*weight+body.x*.14*(1.-weight);
+    float pitch=gaze.y*.19*weight+body.y*.08*(1.-weight);
     vec3 p=pos-vec3(327.,221.,12.);
     vec3 q=vec3(cos(yaw)*p.x+sin(yaw)*p.z,p.y,cos(yaw)*p.z-sin(yaw)*p.x);
     vec3 v=vec3(q.x,cos(pitch)*q.y+sin(pitch)*q.z,cos(pitch)*q.z-sin(pitch)*q.y);
+    v.xy+=lean*vec2(body.x*21.,body.y*9.+body.x*p.x*.033);
     gl_Position=vec4((v.x+7.)/320.,-(v.y-99.)/320.,-v.z/320.,1.);
-    tex=uv;shade=side<0.0?.48:1.+yaw*(uv.x-.5)*.34;
+    tex=uv;
    }`)
   shader(gl.FRAGMENT_SHADER,`
    precision mediump float;uniform sampler2D photo;uniform mediump vec2 gaze;
-   varying mediump vec2 tex;varying mediump float shade;
+   varying mediump vec2 tex;
    void main(){
     vec2 p=tex*640.;
     vec2 e=p.x<355.?vec2(309.,197.):vec2(402.,201.);
@@ -291,7 +296,7 @@ function initPortrait(){
     vec2 st=tex-gaze*vec2(.004,.0017)*(1.-smoothstep(.3,1.25,length(d)));
     vec4 c=texture2D(photo,st);
     if(c.a<.12)discard;
-    gl_FragColor=vec4(c.rgb*shade,c.a);
+    gl_FragColor=c;
    }`)
   gl.linkProgram(program)
   if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program))
@@ -299,28 +304,35 @@ function initPortrait(){
   const mesh=portraitMesh()
   function buffer(kind,data){gl.bindBuffer(kind,gl.createBuffer());gl.bufferData(kind,data,gl.STATIC_DRAW)}
   buffer(gl.ARRAY_BUFFER,mesh.vertices);buffer(gl.ELEMENT_ARRAY_BUFFER,mesh.indices)
-  for(const [name,size,offset] of [['pos',3,0],['uv',2,12],['weight',1,20],['side',1,24]]){
+  for(const [name,size,offset] of [['pos',3,0],['uv',2,12],['weight',1,20],['lean',1,24]]){
    const loc=gl.getAttribLocation(program,name);gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,size,gl.FLOAT,false,28,offset)
   }
   gl.bindTexture(gl.TEXTURE_2D,gl.createTexture())
   for(const prop of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,prop,gl.CLAMP_TO_EDGE)
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR)
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true)
   gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,texture)
   gl.enable(gl.DEPTH_TEST)
+  gl.frontFace(gl.CW);gl.enable(gl.CULL_FACE)
+  const body=gl.getUniformLocation(program,'body')
   const gaze=gl.getUniformLocation(program,'gaze')
-  return (x,y)=>{
+  return (x,y,bx,by)=>{
+   gl.uniform2f(body,bx,by)
    gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.uniform2f(gaze,x,y)
    gl.drawElements(gl.TRIANGLES,mesh.indices.length,gl.UNSIGNED_SHORT,0)
   }
  }
  function setup(texture){
   const render=gl?gpu(texture):softwareHead(canvas,texture)
-  let x=0,y=0,tx=0,ty=0,frame=0,last=0
-  const draw=()=>render(x,y)
+  let x=0,y=0,tx=0,ty=0,bx=0,by=0,frame=0,last=0
+  const draw=()=>render(x,y,bx,by)
   function animate(t){
-   const gain=1-Math.exp(-Math.min(45,t-(last||t-16))/104)
+   const dt=Math.min(45,t-(last||t-16))
+   const gain=1-Math.exp(-dt/104),follow=1-Math.exp(-dt/145)
    last=t;x+=(tx-x)*gain;y+=(ty-y)*gain
-   draw();frame=Math.abs(tx-x)+Math.abs(ty-y)>.001?requestAnimationFrame(animate):0
+   bx+=(x-bx)*follow;by+=(y-by)*follow
+   if(motion.matches)x=y=bx=by=0
+   draw();frame=Math.abs(tx-x)+Math.abs(ty-y)+Math.abs(tx-bx)+Math.abs(ty-by)>.002?requestAnimationFrame(animate):0
   }
   function aim(u,v){
    tx=motion.matches?0:u;ty=motion.matches?0:v
