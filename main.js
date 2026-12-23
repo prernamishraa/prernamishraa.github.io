@@ -175,8 +175,49 @@ function board(){
  read(true)
 }
 // Horizontal sections of a photo-textured bust. Coordinates in portrait pixels.
-function portraitMesh(){
- const vertices=[],indices=[],cols=192,rows=180
+// Rasterize a lighter version of the same head on devices without WebGL.
+function softwareHead(canvas,texture){
+ const size=256
+ canvas.width=canvas.height=size
+ const ctx=canvas.getContext('2d')
+ ctx.drawImage(texture,0,0,size,size)
+ const source=new Uint32Array(ctx.getImageData(0,0,size,size).data.buffer)
+ const output=ctx.createImageData(size,size),pixels=new Uint32Array(output.data.buffer)
+ const {vertices:v,indices:idx}=portraitMesh(96,90)
+ const p=new Float32Array(v.length),depth=new Float32Array(size*size)
+ return (horizontal,vertical)=>{
+  depth.fill(-1000);pixels.fill(0)
+  for(let i=0;i<v.length;i+=7){
+   const yaw=horizontal*.34*v[i+5],pitch=vertical*.205*v[i+5]
+   const x=v[i]-327,y=v[i+1]-221,z=v[i+2]-12
+   const q=z*Math.cos(yaw)-x*Math.sin(yaw)
+   p[i]=(x*Math.cos(yaw)+z*Math.sin(yaw)+327)*.4
+   p[i+1]=(y*Math.cos(pitch)+q*Math.sin(pitch)+221)*.4
+   p[i+2]=q*Math.cos(pitch)-y*Math.sin(pitch)
+  }
+  for(let i=0;i<idx.length;i+=3){
+   const a=idx[i]*7,b=idx[i+1]*7,c=idx[i+2]*7
+   const ax=p[a],ay=p[a+1],dx=p[b]-ax,dy=p[b+1]-ay,ex=p[c]-ax,ey=p[c+1]-ay
+   const det=dx*ey-dy*ex
+   if(det<=0)continue
+   const right=Math.min(255,ax+Math.max(0,dx,ex)),bottom=Math.min(255,ay+Math.max(0,dy,ey))
+   const left=Math.max(0,Math.ceil(ax+Math.min(0,dx,ex)))
+   for(let y=Math.max(0,Math.ceil(ay+Math.min(0,dy,ey)));y<=bottom;y++)
+   for(let x=left;x<=right;x++){
+    const l=((x-ax)*ey-(y-ay)*ex)/det,m=((y-ay)*dx-(x-ax)*dy)/det
+    if(l<-.00001||m<-.00001||l+m>1.00001)continue
+    const n=1-l-m,k=y*size+x,z=p[a+2]*n+p[b+2]*l+p[c+2]*m
+    if(z<=depth[k])continue
+    const u=Math.min(255,Math.round((v[a]*n+v[b]*l+v[c]*m)*.4))
+    const t=Math.min(255,Math.round((v[a+1]*n+v[b+1]*l+v[c+1]*m)*.4))
+    pixels[k]=source[t*size+u];depth[k]=z
+   }
+  }
+  ctx.putImageData(output,0,0)
+ }
+}
+function portraitMesh(cols=192,rows=180){
+ const vertices=[],indices=[]
  const bell=(x,y,w,h)=>Math.exp(-((x/w)**2+(y/h)**2))
  const smooth=t=>{t=Math.min(1,Math.max(0,t));return t*t*(3-2*t)}
  // y, centre, outer hair radius, facial radius, forward depth
@@ -222,14 +263,13 @@ function initPortrait(){
  canvas.width=canvas.height=360
  canvas.style.cssText='inset:0;width:100%;height:100%;opacity:0;pointer-events:none'
  const gl=canvas.getContext('webgl',{alpha:true,antialias:true,premultipliedAlpha:false})
- if(!gl)return
- const program=gl.createProgram()
+ const program=gl?.createProgram()
  function shader(kind,source){
   const s=gl.createShader(kind);gl.shaderSource(s,source);gl.compileShader(s)
   if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s))
   gl.attachShader(program,s)
  }
- function setup(texture){
+ function gpu(texture){
   shader(gl.VERTEX_SHADER,`
    attribute vec3 pos;attribute vec2 uv;attribute float weight,side;
    uniform mediump vec2 gaze;varying mediump vec2 tex;varying mediump float shade;
@@ -268,11 +308,15 @@ function initPortrait(){
   gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,texture)
   gl.enable(gl.DEPTH_TEST)
   const gaze=gl.getUniformLocation(program,'gaze')
-  let x=0,y=0,tx=0,ty=0,frame=0,last=0
-  function draw(){
+  return (x,y)=>{
    gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.uniform2f(gaze,x,y)
    gl.drawElements(gl.TRIANGLES,mesh.indices.length,gl.UNSIGNED_SHORT,0)
   }
+ }
+ function setup(texture){
+  const render=gl?gpu(texture):softwareHead(canvas,texture)
+  let x=0,y=0,tx=0,ty=0,frame=0,last=0
+  const draw=()=>render(x,y)
   function animate(t){
    const gain=1-Math.exp(-Math.min(45,t-(last||t-16))/104)
    last=t;x+=(tx-x)*gain;y+=(ty-y)*gain
@@ -290,7 +334,7 @@ function initPortrait(){
   const center=()=>aim(0,0)
   canvas.addEventListener('webglcontextlost',()=>{canvas.style.opacity=0;pic.style.opacity=1})
   face.append(canvas);draw()
-  if(gl.getError()!==gl.NO_ERROR)return
+  if(gl&&gl.getError()!==gl.NO_ERROR)return
   pic.style.opacity=0;canvas.style.opacity=1
   window.addEventListener('pointermove',follow,{passive:true})
   window.addEventListener('pointerdown',follow,{passive:true})
