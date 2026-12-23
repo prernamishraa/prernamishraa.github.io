@@ -174,243 +174,208 @@ function board(){
  }
  read(true)
 }
-// Move the photographed irises inside fixed eyelid contours, before rotating the head.
-function eyePatch(texture){
- const surface=document.createElement('canvas')
- surface.width=160;surface.height=32
- const ctx=surface.getContext('2d')
- ctx.drawImage(texture,-280,-184)
- const original=ctx.getImageData(0,0,160,32).data
- const rgba=new Uint8Array(original)
- const clamp=n=>Math.max(0,Math.min(1,n))
- const mask=[]
- for(const [cx,cy,rx,ry,slope,light] of [[308,196.8,21,4.9,.065,1],[400,201,19.5,4.5,.08,.77]]){
-  for(let y=0;y<32;y++)for(let x=0;x<160;x++){
-   const dx=x+280.5-cx,dy=y+184.5-cy
-   const t=dx/rx,h=ry*(1-t*t)
-   const height=dy-slope*dx-1.2*t*t
-   const alpha=clamp((h-Math.abs(height)+.45)/1.45)
-   if(alpha>0)mask.push({x,y,dx,dy,alpha,brightness:light*(.91-.43*t*t+.066*height)})
-  }
- }
- return (gx,gy)=>{
-  const sx=gx*8.4,sy=gy*3.1
-  for(const {x,y,dx,dy,alpha,brightness} of mask){
-   const r=Math.hypot(dx-sx,dy-sy)
-   const iris=clamp((9.7-r)/1.3)
-   const u=x-sx,v=y-sy
-   const a=Math.floor(u),b=Math.floor(v),fx=u-a,fy=v-b
-   const dest=(y*160+x)*4,src=(b*160+a)*4
-   for(let c=0;c<3;c++){
-    const j=src+c
-    const sample=(original[j]*(1-fx)+original[j+4]*fx)*(1-fy)+(original[j+640]*(1-fx)+original[j+644]*fx)*fy
-    const white=(c===0?199:c===1?183:162)*brightness
-    const rim=clamp((Math.abs(dy-sy)-3)/2)
-    const color=white*(1-iris)+iris*(Math.min(sample,105)*(1-rim)+[49,33,26][c]*rim)
-    rgba[dest+c]=Math.round(original[dest+c]*(1-alpha)+color*alpha)
-   }
-  }
-  return rgba
- }
-}
-// Horizontal sections of a photo-textured bust. Coordinates in portrait pixels.
-// Rasterize a lighter version of the same head on devices without WebGL.
-function softwareHead(canvas,texture){
- const size=256
- canvas.width=canvas.height=size
- const ctx=canvas.getContext('2d')
- ctx.drawImage(texture,0,0,size,size)
- const source=new Uint32Array(ctx.getImageData(0,0,size,size).data.buffer)
- const output=ctx.createImageData(size,size),pixels=new Uint32Array(output.data.buffer)
- const {vertices:v,indices:idx}=portraitMesh(96,90)
- const p=new Float32Array(v.length),depth=new Float32Array(size*size)
- return (horizontal,vertical,bx,by,patch)=>{
-  const eyes=new Uint32Array(patch.buffer)
-  depth.fill(-1000);pixels.fill(0)
-  for(let i=0;i<v.length;i+=7){
-   const w=v[i+5],lean=v[i+6]
-   const yaw=horizontal*.32*w+bx*.14*(1-w),pitch=vertical*.19*w+by*.08*(1-w)
-   const x=v[i]-327,y=v[i+1]-221,z=v[i+2]-12
-   const q=z*Math.cos(yaw)-x*Math.sin(yaw)
-   p[i]=(x*Math.cos(yaw)+z*Math.sin(yaw)+327+bx*lean*21)*.4
-   p[i+1]=(y*Math.cos(pitch)+q*Math.sin(pitch)+221+lean*(by*9+bx*x*.033))*.4
-   p[i+2]=q*Math.cos(pitch)-y*Math.sin(pitch)
-  }
-  for(let i=0;i<idx.length;i+=3){
-   const a=idx[i]*7,b=idx[i+1]*7,c=idx[i+2]*7
-   const ax=p[a],ay=p[a+1],dx=p[b]-ax,dy=p[b+1]-ay,ex=p[c]-ax,ey=p[c+1]-ay
-   const det=dx*ey-dy*ex
-   if(det<=0)continue
-   const right=Math.min(255,ax+Math.max(0,dx,ex)),bottom=Math.min(255,ay+Math.max(0,dy,ey))
-   const left=Math.max(0,Math.ceil(ax+Math.min(0,dx,ex)))
-   for(let y=Math.max(0,Math.ceil(ay+Math.min(0,dy,ey)));y<=bottom;y++)
-   for(let x=left;x<=right;x++){
-    const l=((x-ax)*ey-(y-ay)*ex)/det,m=((y-ay)*dx-(x-ax)*dy)/det
-    if(l<-.00001||m<-.00001||l+m>1.00001)continue
-    const n=1-l-m,k=y*size+x,z=p[a+2]*n+p[b+2]*l+p[c+2]*m
-    if(z<=depth[k])continue
-    const u=Math.min(255,Math.round((v[a]*n+v[b]*l+v[c]*m)*.4))
-    const t=Math.min(255,Math.round((v[a+1]*n+v[b+1]*l+v[c+1]*m)*.4))
-    if(t>=73&&t<=87&&u>=111&&u<=177){
-     const ex=Math.floor(v[a]*n+v[b]*l+v[c]*m)-280
-     const ey=Math.floor(v[a+1]*n+v[b+1]*l+v[c+1]*m)-184
-     pixels[k]=ex>=0&&ex<160&&ey>=0&&ey<32?eyes[ey*160+ex]:source[t*size+u]
-    }else pixels[k]=source[t*size+u]
-    depth[k]=z
-   }
-  }
-  ctx.putImageData(output,0,0)
- }
-}
-function portraitMesh(cols=192,rows=180){
- const vertices=[],indices=[]
- const bell=(x,y,w,h)=>Math.exp(-((x/w)**2+(y/h)**2))
- const smooth=t=>{t=Math.min(1,Math.max(0,t));return t*t*(3-2*t)}
- // y, centre, outer hair radius, facial radius, forward depth
- const profile=[[0,330,4,2,0],[12,329,37,16,12],[36,327,78,48,40],[85,328,120,81,82],[142,329,150,102,104],[195,324,168,103,111],[244,312,196,99,116],[278,310,202,94,113],[312,313,198,81,106],[339,315,205,60,99],[355,317,213,43,77],[375,319,215,39,41],[410,321,231,46,30],[450,321,276,56,24],[510,320,310,60,15],[640,320,320,65,6]]
- for(let j=0;j<=rows;j++){
-  const y=640*j/rows
-  const k=Math.max(1,profile.findIndex(r=>r[0]>=y)),a=profile[k-1],b=profile[k]
-  const [,cx,r,w,d]=a.map((v,i)=>v+(b[i]-v)*(y-a[0])/(b[0]-a[0]))
-  for(let i=0;i<=cols;i++){
-   const theta=(i/cols-.5)*Math.PI,front=Math.cos(theta),x=cx+r*Math.sin(theta)
-   const u=x-349,v=y-205
-   let z=front*(Math.min(135,r*.87))
-   if(front>0){
-    const base=front*Math.min(r*.6,72)
-    const facial=d*Math.sqrt(Math.max(0,1-(u/(w*1.34))**2))
-    const weight=smooth((1.3-Math.abs(u)/w)/.56)*smooth((y-38)/68)*smooth((389-y)/44)
-    z=base+(facial-base)*weight
-    z+=14*bell(u-9,v-4,15,36)+28*bell(u-12,v-33,18,17)
-    z+=9*bell(u-9,v-44,31,9)+8*bell(u-6,v-79,41,15)+11*bell(u-5,v-123,34,20)
-    for(const side of [-1,1]){
-     z+=10*bell(u-side*56,v-32,34,27)-10*bell(u-side*46,v+5,29,15)
-     z+=6*bell(u-side*46,v+34,34,13)
-    }
-    z+=17*bell(x-214,y-160,46,95)+19*bell(x-455,y-183,35,99)
-    z+=11*bell(x-194,y-361,52,103)+13*bell(x-435,y-351,53,89)
-   }
-   const head=1-smooth((y-330)/155),hair=1-smooth((y-275)/215)
-   const skin=smooth((118-Math.abs(u))/35)
-   const weight=skin*head+(1-skin)*hair*.72
-   // The upper body leans around a pivot below the shoulders.
-   const lean=1-smooth((y-375)/290)*.92
-   vertices.push(x,y,z,x/640,y/640,weight,lean)
-   if(i<cols&&j<rows){
-    const n=j*(cols+1)+i
-    indices.push(n,n+1,n+cols+1,n+1,n+cols+2,n+cols+1)
-   }
-  }
- }
- return {vertices:new Float32Array(vertices),indices:new Uint16Array(indices)}
-}
 function initPortrait(){
- const face=$('#face'),pic=face.querySelector('img')
- face.style.borderRadius='22%';face.style.overflow='hidden'
- const canvas=document.createElement('canvas')
- canvas.width=canvas.height=360
- canvas.style.cssText='inset:0;width:100%;height:100%;opacity:0;pointer-events:none'
- const gl=canvas.getContext('webgl',{alpha:true,antialias:true,premultipliedAlpha:true})
- const program=gl?.createProgram()
- function shader(kind,source){
-  const s=gl.createShader(kind);gl.shaderSource(s,source);gl.compileShader(s)
-  if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s))
-  gl.attachShader(program,s)
+ const face=$('#face'),pic=face.querySelector('img'),canvas=face.querySelector('canvas')
+ const ctx=canvas.getContext('2d')
+ if(!ctx)return
+ const resolution=canvas.width=canvas.height=360
+ const {abs,cos,sin,sqrt,min,max,PI}=Math
+ const ink='#080707', skin='#fff3e4',shade='#ebd6c2'
+ // Sections of the head: height, half-width, depth of axis, front radius.
+ // The chin sits well forward of the neck, the cranium extends behind it.
+ const rings=[
+ [70,4,-10,10],[110,155,-5,160],[185,232,0,261],[275,272,0,316],
+ [400,294,0,348],[500,300,0,349],[575,303,0,338],[655,302,0,349],
+ [735,289,14,338],[820,271,38,321],[895,238,75,273],[951,192,122,211],
+ [1004,129,183,127],[1028,91,215,83],[1046,49,235,49],[1052,0,256,0]]
+ function section(h){
+  const i=max(1,rings.findIndex(r=>r[0]>=h)),a=rings[i-1],b=rings[i],t=(h-a[0])/(b[0]-a[0])
+  return a.map((v,j)=>v+t*(b[j]-v))
  }
- function gpu(texture){
-  shader(gl.VERTEX_SHADER,`
-   attribute vec3 pos;attribute vec2 uv;attribute float weight,lean;uniform vec2 body;
-   uniform mediump vec2 gaze;varying mediump vec2 tex;
-   void main(){
-    float yaw=gaze.x*.32*weight+body.x*.14*(1.-weight);
-    float pitch=gaze.y*.19*weight+body.y*.08*(1.-weight);
-    vec3 p=pos-vec3(327.,221.,12.);
-    vec3 q=vec3(cos(yaw)*p.x+sin(yaw)*p.z,p.y,cos(yaw)*p.z-sin(yaw)*p.x);
-    vec3 v=vec3(q.x,cos(pitch)*q.y+sin(pitch)*q.z,cos(pitch)*q.z-sin(pitch)*q.y);
-    v.xy+=lean*vec2(body.x*21.,body.y*9.+body.x*p.x*.033);
-    gl_Position=vec4((v.x+7.)/320.,-(v.y-99.)/320.,-v.z/320.,1.);
-    tex=uv;
-   }`)
-  shader(gl.FRAGMENT_SHADER,`
-   precision mediump float;uniform sampler2D photo;uniform mediump vec2 gaze;
-   varying mediump vec2 tex;
-   void main(){
-    vec4 c=texture2D(photo,tex);
-    if(c.a<.12)discard;
-    gl_FragColor=c;
-   }`)
-  gl.linkProgram(program)
-  if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program))
-  gl.useProgram(program)
-  const mesh=portraitMesh()
-  function buffer(kind,data){gl.bindBuffer(kind,gl.createBuffer());gl.bufferData(kind,data,gl.STATIC_DRAW)}
-  buffer(gl.ARRAY_BUFFER,mesh.vertices);buffer(gl.ELEMENT_ARRAY_BUFFER,mesh.indices)
-  for(const [name,size,offset] of [['pos',3,0],['uv',2,12],['weight',1,20],['lean',1,24]]){
-   const loc=gl.getAttribLocation(program,name);gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,size,gl.FLOAT,false,28,offset)
-  }
-  gl.bindTexture(gl.TEXTURE_2D,gl.createTexture())
-  for(const prop of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,prop,gl.CLAMP_TO_EDGE)
-  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR)
-  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true)
-  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,texture)
-  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false)
-  gl.enable(gl.DEPTH_TEST)
-  gl.frontFace(gl.CW);gl.enable(gl.CULL_FACE)
-  const body=gl.getUniformLocation(program,'body')
-  const gaze=gl.getUniformLocation(program,'gaze')
-  return (x,y,bx,by,patch)=>{
-   gl.texSubImage2D(gl.TEXTURE_2D,0,280,184,160,32,gl.RGBA,gl.UNSIGNED_BYTE,patch)
-   gl.uniform2f(body,bx,by)
-   gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.uniform2f(gaze,x,y)
-   gl.drawElements(gl.TRIANGLES,mesh.indices.length,gl.UNSIGNED_SHORT,0)
-  }
+ function surface(x,h,offset=0){
+  const [,w,z,d]=section(h)
+  return [x,h,z+d*sqrt(max(0,1-(x/w)**2))+offset]
  }
- function setup(texture){
-  const render=gl?gpu(texture):softwareHead(canvas,texture)
-  let x=0,y=0,tx=0,ty=0,bx=0,by=0,frame=0,last=0
-  const eyes=eyePatch(texture)
-  let gx=0,gy=0
-  const draw=()=>render(x,y,bx,by,eyes(gx,gy))
-  function animate(t){
-   const dt=Math.min(45,t-(last||t-16))
-   const gain=1-Math.exp(-dt/104),follow=1-Math.exp(-dt/145)
-   const glance=1-Math.exp(-dt/42)
-   gx+=(Math.tanh(tx*2.2)-gx)*glance;gy+=(Math.tanh(ty*2)-gy)*glance
-   last=t;x+=(tx-x)*gain;y+=(ty-y)*gain
-   bx+=(x-bx)*follow;by+=(y-by)*follow
-   if(motion.matches)gx=gy=x=y=bx=by=0
-   draw();frame=Math.abs(tx-x)+Math.abs(ty-y)+Math.abs(tx-bx)+Math.abs(ty-by)>.002?requestAnimationFrame(animate):0
+ const skull=[]
+ for(const [h,w,z,d] of rings)for(let k=0;k<72;k++){
+  const u=k*PI/36
+  skull.push([w*sin(u),h,z+d*cos(u)])
+ }
+ // Visible contour changes with both axes of the head. Include the far
+ // side and underside, not just the points visible from the front.
+ function outline(points){
+  points.sort((a,b)=>a[0]-b[0])
+  function side(list){
+   const out=[]
+   for(const p of list){
+    while(out.length>=2){
+     const b=out.at(-1),a=out.at(-2)
+     if((b[0]-a[0])*(p[1]-a[1])>(b[1]-a[1])*(p[0]-a[0]))break
+     out.pop()
+    }
+    out.push(p)
+   }
+   out.pop()
+   return out
   }
-  function aim(u,v){
-   tx=motion.matches?0:u;ty=motion.matches?0:v
-   if(!frame){last=0;frame=requestAnimationFrame(animate)}
+  return side(points).concat(side(points.reverse()))
+ }
+ function draw(a,b){
+  const yaw=.64*a,pitch=.365*b,roll=.03*a
+  const cy=cos(yaw),sy=sin(yaw),cp=cos(pitch),sp=sin(pitch),cr=cos(roll),sr=sin(roll)
+  ctx.resetTransform();ctx.clearRect(0,0,resolution,resolution)
+  ctx.translate(resolution/2,resolution/2);ctx.scale(resolution/1654,resolution/1654);ctx.translate(0,-627)
+  ctx.lineCap=ctx.lineJoin='round'
+  function P([x,y,z]){
+   const v=(y-625)*cp+z*sp,d=z*cp-(y-625)*sp
+   const u=x*cy+d*sy,f=3600/(3940-d*cy+x*sy)
+   return [(u*cr-v*sr)*f+38*a,625+(v*cr+u*sr)*f+20*b]
   }
-  function follow(e){
-   if(modal.open)return
-   const b=face.getBoundingClientRect()
-   if(b.width)aim(Math.tanh((e.clientX-b.left-b.width/2)/b.width),Math.tanh((e.clientY-b.top-b.height*.39)/b.height))
+  function shape(points,fill=ink,line=0,color=ink){
+   ctx.beginPath();ctx.moveTo(...points[0])
+   for(let i=1;i<points.length;i++){
+    const p=points[i]
+    if(p.length===6)ctx.bezierCurveTo(...p)
+    else if(p.length===4)ctx.quadraticCurveTo(...p)
+    else ctx.lineTo(...p)
+   }
+   if(fill){ctx.closePath();ctx.fillStyle=fill;ctx.fill()}
+   if(line){ctx.lineWidth=line;ctx.strokeStyle=color;ctx.stroke()}
   }
-  const center=()=>aim(0,0)
-  canvas.addEventListener('webglcontextlost',()=>{canvas.style.opacity=0;pic.style.opacity=1})
-  face.append(canvas);draw()
-  if(gl&&gl.getError()!==gl.NO_ERROR)return
+  function dot([x,y],w,h,fill){
+   ctx.beginPath();ctx.ellipse(x,y,w,h,0,0,PI*2);ctx.fillStyle=fill;ctx.fill()
+  }
+  // Back of the hair follows the skull at the crown and rests on the shoulders.
+  const top=64+54*(1-cp)+22*b
+  for(const s of [-1,1]){
+   const edge=(x,y)=>[x*s*(1-.072*s*a)+a*(28-.07*y),y+min(1,y/500)*s*a*17]
+   shape([[0,top+10],[...edge(169,top-89),...edge(396,top+90),...edge(466,508)],
+    [...edge(515,695),...edge(602,758),...edge(514,856)],
+    [...edge(504,940),...edge(623,960),...edge(604,1084)],
+    [...edge(578,1164),...edge(535,1156),...edge(587,1143)],
+    [...edge(507,1267),...edge(334,1214),...edge(370,1208)],
+    [...edge(278,1253),...edge(120,1224),0,1198]],ink,4)
+   shape([edge(479,674),[...edge(594,823),...edge(431,809),...edge(514,991)],
+    [...edge(446,850),...edge(590,827),...edge(479,674)]],skin)
+   shape([edge(342,890),[...edge(288,1024),...edge(382,1138),...edge(474,1176)],
+    [...edge(367,1114),...edge(300,1009),...edge(342,890)]],skin)
+  }
+  shape([[-185,768],[ -144,1052,-120,1165,-324,1251],[324,1251],[120,1165,144,1052,185,768]],skin,9)
+  ctx.save();ctx.clip()
+  const jaw=outline(skull.map(P))
+  shape(jaw.map(([x,y])=>[x-24*a,y+42]),shade)
+  ctx.restore()
+  // Ears disappear behind the far cheek.
+  for(const s of [-1,1]){
+   const ear=(x,y)=>P([s*x,y,6])
+   shape([ear(255,644),[...ear(376,557),...ear(347,855),...ear(261,787)]],skin,10)
+   shape([ear(312,684),[...ear(345,666),...ear(311,772)]],null,7)
+  }
+  shape(jaw,skin,11)
+  ctx.save();ctx.clip()
+  if(abs(a)>.05){
+   ctx.globalAlpha=abs(a)*.62
+   shape(jaw,null,abs(a)*76,shade)
+   ctx.globalAlpha=1
+  }
+  for(const s of [-1,1]){
+   const inset=max(0,s*a)**2*19
+   const F=(x,y,z=0)=>{
+    const pt=P(surface(x*s,y,z))
+    pt[0]-=s*inset
+    pt[1]+=sp*(x-146)*.39
+    return pt
+   }
+   const width=max(.25,cy-s*sy*.59)
+
+   shape([F(54,514),[...F(76,461),...F(223,427),...F(264,491)],
+    [...F(194,451),...F(133,503),...F(54,514)]])
+   shape([F(75,563),[...F(110,508),...F(203,511),...F(233,550)]],null,5)
+   const inside=F(67,585),outside=F(219,570)
+   const lid=[inside,[...F(112,532),...F(182,527),...outside]]
+   shape([...lid,[...F(172,609),...F(128,590),...inside]],'#fffcf6',4)
+   ctx.save();ctx.clip()
+   const iris=P(surface(s*146+a*14,567+b*8))
+   iris[0]-=s*inset
+   dot(iris,30*min(1.1,width),31,ink)
+   dot([iris[0]+4,iris[1]-7],6,6,'white')
+   ctx.restore()
+   shape([...lid,[...F(233,568),...F(242,563)], [...F(215,563),...F(210,534),...F(164,535)],
+    [...F(119,529),...F(79,560),...inside]],ink,3)
+   shape([F(92,607),[...F(133,631),...F(202,614)]],null,4)
+   shape([F(126,786),[...F(153,805),...F(148,830)]],null,4)
+  }
+  const F=(x,y,z=0)=>P(surface(x,y,z))
+  ctx.restore()
+  const s=a<0?-1:1
+  // Nose ridge and projecting tip occlude the far side on three-quarter turns.
+  const bridge=[F(16*s,554,6),[...F(16*s,621,58),...F(32*s,663,82),...F(28*s,705,82)],
+   [...F(32*s,731,84),...F(25*s,751,86),...F(0,758,68)]]
+  shape([...bridge,F(-42*s,714,26)],skin)
+  ctx.globalAlpha=min(1,.12+abs(a)*2);shape(bridge,null,4+4*abs(a));ctx.globalAlpha=1
+  for(const i of [-1,1]){
+   ctx.globalAlpha=min(1,max(0,(.86-i*a)*4))
+   shape([F(i*69,700,12),[...F(i*99,732,34),...F(i*74,761,28),...F(i*44,752,39)]],null,6)
+   ctx.globalAlpha=1
+   shape([F(i*54,745,34),[...F(i*32,730,54),...F(i*22,741,64),...F(i*14,753,65)]],ink,3)
+  }
+  dot(F(131,756),4,4,ink)
+  shape([F(-130,821),[...F(-90,832),...F(-40,798),...F(4,816)],
+   [...F(54,796),...F(91,832),...F(139,814)]],null,5)
+  shape([F(-130,821),[...F(-76,838),...F(-45,831),...F(6,840)],
+   [...F(56,832),...F(105,838),...F(139,814)]],null,8)
+  shape([F(-76,866),[...F(-36,899),...F(46,892),...F(89,861)],
+   [...F(46,907),...F(-37,908),...F(-76,866)]])
+  for(const i of [-1,1])dot(F(i*133,818),6,8,ink)
+  // Hairline follows the forehead, with the part wrapping up over the crown.
+  const part=P([0,225,304]),peak=P([0,38,34])
+  for(const s of [-1,1]){
+   const H=(x,y,z)=>P([s*x,y,z]),edge=[s*405+12*a,480+60*b]
+   const far=max(0,s*a)
+   const temple=H(289+far*93,525,109+far*35)
+   shape([part,[...H(155,197+far*32,285),...H(227+far*55,300+far*28,254),...temple],
+    [...H(316+far*145,611,106),...H(371+far*113,696,91),...H(458+far*39,735,41)],
+    edge,[s*356,top+49,s*133,top-66,0,top+10],peak,part],ink,5)
+  }
+  shape([peak,[...P([-15,84,173]),...P([7,156,277]),...part],
+    [...P([11,121,250]),...P([-4,75,115]),...peak]],skin,3,skin)
+  for(const s of [-1,1]){
+   const H=(x,y,z)=>P([s*x,y,z])
+   shape([H(33,147,273),[...H(166,93,237),...H(276,210,187),...H(341,417,162)],
+    [...H(278,184,188),...H(152,92,236),...H(33,147,273)]],skin)
+  }
   pic.style.opacity=0;canvas.style.opacity=1
-  window.addEventListener('pointermove',follow,{passive:true})
-  window.addEventListener('pointerdown',follow,{passive:true})
-  window.addEventListener('pointerup',e=>{if(e.pointerType==='touch')center()})
-  window.addEventListener('pointercancel',center)
-  document.documentElement.addEventListener('pointerleave',center)
-  window.addEventListener('blur',center);motion.addEventListener('change',center)
  }
- async function loadPhoto(){
-  if(!pic.src.endsWith('.svg')){await pic.decode();return pic}
-  const svg=await (await fetch(pic.src)).text()
-  const url=new DOMParser().parseFromString(svg,'image/svg+xml').querySelector('image').getAttribute('href')
-  if(!url.startsWith('data:image/webp;'))throw Error('Unexpected portrait format')
-  const image=new Image()
-  image.src=url;await image.decode();return image
+ let x=0,y=0,tx=0,ty=0,frame=0,last=0
+ function animate(t){
+  const gain=1-Math.exp(-min(40,t-last)/76)
+  last=t;x+=(tx-x)*gain;y+=(ty-y)*gain
+  const moving=abs(tx-x)+abs(ty-y)>.001
+  if(!moving){x=tx;y=ty}
+  draw(x,y)
+  frame=moving?requestAnimationFrame(animate):0
  }
- loadPhoto().then(setup).catch(()=>{pic.style.opacity=1;canvas.style.opacity=0})
+ function set(u,v){
+  tx=motion.matches?0:u;ty=motion.matches?0:v
+  if(!frame)frame=requestAnimationFrame(animate)
+ }
+ function follow(e){
+  if(modal.open)return
+  const box=face.getBoundingClientRect(),size=box.width
+  if(!size)return
+  const u=Math.tanh((e.clientX-box.x-size*.5)/(size*1.53)),v=Math.tanh((e.clientY-box.y-size*.46)/(size*1.32))
+  const scale=max(1,Math.hypot(u,v)/1.16)
+  set(u/scale,v/scale)
+ }
+ const center=()=>set(0,0)
+ window.addEventListener('pointermove',follow,{passive:true})
+ window.addEventListener('pointerdown',follow,{passive:true})
+ window.addEventListener('pointerup',e=>{if(e.pointerType==='touch')center()})
+ window.addEventListener('pointercancel',center)
+ document.documentElement.addEventListener('pointerleave',center)
+ window.addEventListener('blur',center)
+ motion.addEventListener('change',center)
+ draw(0,0)
 }
 initPortrait()
 const lib=document.createElement('script')
