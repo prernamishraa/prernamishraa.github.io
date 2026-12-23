@@ -174,38 +174,140 @@ function board(){
  }
  read(true)
 }
+// Horizontal sections of a photo-textured bust. Coordinates in portrait pixels.
+function portraitMesh(){
+ const vertices=[],indices=[],cols=192,rows=180
+ const bell=(x,y,w,h)=>Math.exp(-((x/w)**2+(y/h)**2))
+ const smooth=t=>{t=Math.min(1,Math.max(0,t));return t*t*(3-2*t)}
+ // y, centre, outer hair radius, facial radius, forward depth
+ const profile=[[0,330,4,2,0],[12,329,37,16,12],[36,327,78,48,40],[85,328,120,81,82],[142,329,150,102,104],[195,324,168,103,111],[244,312,196,99,116],[278,310,202,94,113],[312,313,198,81,106],[339,315,205,60,99],[355,317,213,43,77],[375,319,215,39,41],[410,321,231,46,30],[450,321,276,56,24],[510,320,310,60,15],[640,320,320,65,6]]
+ for(let j=0;j<=rows;j++){
+  const y=640*j/rows
+  const k=Math.max(1,profile.findIndex(r=>r[0]>=y)),a=profile[k-1],b=profile[k]
+  const [,cx,r,w,d]=a.map((v,i)=>v+(b[i]-v)*(y-a[0])/(b[0]-a[0]))
+  for(let i=0;i<=cols;i++){
+   const theta=(i/cols-.5)*Math.PI*2,front=Math.cos(theta),x=cx+r*Math.sin(theta)
+   const u=x-349,v=y-205
+   let z=front*(Math.min(135,r*.87))
+   if(front>0){
+    const base=front*Math.min(r*.6,72)
+    const facial=d*Math.sqrt(Math.max(0,1-(u/(w*1.34))**2))
+    const weight=smooth((1.3-Math.abs(u)/w)/.56)*smooth((y-38)/68)*smooth((389-y)/44)
+    z=base+(facial-base)*weight
+    z+=14*bell(u-9,v-4,15,36)+28*bell(u-12,v-33,18,17)
+    z+=9*bell(u-9,v-44,31,9)+8*bell(u-6,v-79,41,15)+11*bell(u-5,v-123,34,20)
+    for(const side of [-1,1]){
+     z+=10*bell(u-side*56,v-32,34,27)-10*bell(u-side*46,v+5,29,15)
+     z+=6*bell(u-side*46,v+34,34,13)
+    }
+    z+=17*bell(x-214,y-160,46,95)+19*bell(x-455,y-183,35,99)
+    z+=11*bell(x-194,y-361,52,103)+13*bell(x-435,y-351,53,89)
+   }
+   const head=1-smooth((y-330)/155),hair=1-smooth((y-275)/215)
+   const skin=smooth((118-Math.abs(u))/35)
+   const weight=skin*head+(1-skin)*hair*.72
+   vertices.push(x,y,z,x/640,y/640,weight,front)
+   if(i<cols&&j<rows){
+    const n=j*(cols+1)+i
+    indices.push(n,n+1,n+cols+1,n+1,n+cols+2,n+cols+1)
+   }
+  }
+ }
+ return {vertices:new Float32Array(vertices),indices:new Uint16Array(indices)}
+}
 function initPortrait(){
- const face=$('#face')
- face.style.borderRadius='22%'
- face.style.overflow='hidden'
- face.style.transformOrigin='50% 65%'
- face.style.willChange='transform'
- let x=0,y=0,tx=0,ty=0,frame=0,last=0
- function animate(t){
-  const gain=1-Math.exp(-Math.min(40,t-(last||t-16))/110)
-  last=t;x+=(tx-x)*gain;y+=(ty-y)*gain
-  face.style.transform='perspective(650px) rotateX('+(-y*14)+'deg) rotateY('+(x*22)+'deg) rotateZ('+(x*3)+'deg)'
-  if(Math.abs(tx-x)+Math.abs(ty-y)>.001)frame=requestAnimationFrame(animate)
-  else frame=0
+ const face=$('#face'),pic=face.querySelector('img')
+ face.style.borderRadius='22%';face.style.overflow='hidden'
+ const canvas=document.createElement('canvas')
+ canvas.width=canvas.height=360
+ canvas.style.cssText='inset:0;width:100%;height:100%;opacity:0;pointer-events:none'
+ const gl=canvas.getContext('webgl',{alpha:true,antialias:true,premultipliedAlpha:false})
+ if(!gl)return
+ const program=gl.createProgram()
+ function shader(kind,source){
+  const s=gl.createShader(kind);gl.shaderSource(s,source);gl.compileShader(s)
+  if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s))
+  gl.attachShader(program,s)
  }
- function aim(u,v){
-  tx=motion.matches?0:u;ty=motion.matches?0:v
-  if(!frame){last=0;frame=requestAnimationFrame(animate)}
+ function setup(texture){
+  shader(gl.VERTEX_SHADER,`
+   attribute vec3 pos;attribute vec2 uv;attribute float weight,side;
+   uniform mediump vec2 gaze;varying mediump vec2 tex;varying mediump float shade;
+   void main(){
+    float yaw=gaze.x*.34*weight, pitch=gaze.y*.205*weight;
+    vec3 p=pos-vec3(327.,221.,12.);
+    vec3 q=vec3(cos(yaw)*p.x+sin(yaw)*p.z,p.y,cos(yaw)*p.z-sin(yaw)*p.x);
+    vec3 v=vec3(q.x,cos(pitch)*q.y+sin(pitch)*q.z,cos(pitch)*q.z-sin(pitch)*q.y);
+    gl_Position=vec4((v.x+7.)/320.,-(v.y-99.)/320.,-v.z/320.,1.);
+    tex=uv;shade=side<0.0?.48:1.+yaw*(uv.x-.5)*.34;
+   }`)
+  shader(gl.FRAGMENT_SHADER,`
+   precision mediump float;uniform sampler2D photo;uniform mediump vec2 gaze;
+   varying mediump vec2 tex;varying mediump float shade;
+   void main(){
+    vec2 p=tex*640.;
+    vec2 e=p.x<355.?vec2(309.,197.):vec2(402.,201.);
+    vec2 d=(p-e)/vec2(16.,5.5);
+    vec2 st=tex-gaze*vec2(.004,.0017)*(1.-smoothstep(.3,1.25,length(d)));
+    vec4 c=texture2D(photo,st);
+    if(c.a<.12)discard;
+    gl_FragColor=vec4(c.rgb*shade,c.a);
+   }`)
+  gl.linkProgram(program)
+  if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program))
+  gl.useProgram(program)
+  const mesh=portraitMesh()
+  function buffer(kind,data){gl.bindBuffer(kind,gl.createBuffer());gl.bufferData(kind,data,gl.STATIC_DRAW)}
+  buffer(gl.ARRAY_BUFFER,mesh.vertices);buffer(gl.ELEMENT_ARRAY_BUFFER,mesh.indices)
+  for(const [name,size,offset] of [['pos',3,0],['uv',2,12],['weight',1,20],['side',1,24]]){
+   const loc=gl.getAttribLocation(program,name);gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,size,gl.FLOAT,false,28,offset)
+  }
+  gl.bindTexture(gl.TEXTURE_2D,gl.createTexture())
+  for(const prop of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,prop,gl.CLAMP_TO_EDGE)
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR)
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,texture)
+  gl.enable(gl.DEPTH_TEST)
+  const gaze=gl.getUniformLocation(program,'gaze')
+  let x=0,y=0,tx=0,ty=0,frame=0,last=0
+  function draw(){
+   gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.uniform2f(gaze,x,y)
+   gl.drawElements(gl.TRIANGLES,mesh.indices.length,gl.UNSIGNED_SHORT,0)
+  }
+  function animate(t){
+   const gain=1-Math.exp(-Math.min(45,t-(last||t-16))/104)
+   last=t;x+=(tx-x)*gain;y+=(ty-y)*gain
+   draw();frame=Math.abs(tx-x)+Math.abs(ty-y)>.001?requestAnimationFrame(animate):0
+  }
+  function aim(u,v){
+   tx=motion.matches?0:u;ty=motion.matches?0:v
+   if(!frame){last=0;frame=requestAnimationFrame(animate)}
+  }
+  function follow(e){
+   if(modal.open)return
+   const b=face.getBoundingClientRect()
+   if(b.width)aim(Math.tanh((e.clientX-b.left-b.width/2)/b.width),Math.tanh((e.clientY-b.top-b.height*.39)/b.height))
+  }
+  const center=()=>aim(0,0)
+  canvas.addEventListener('webglcontextlost',()=>{canvas.style.opacity=0;pic.style.opacity=1})
+  face.append(canvas);draw()
+  if(gl.getError()!==gl.NO_ERROR)return
+  pic.style.opacity=0;canvas.style.opacity=1
+  window.addEventListener('pointermove',follow,{passive:true})
+  window.addEventListener('pointerdown',follow,{passive:true})
+  window.addEventListener('pointerup',e=>{if(e.pointerType==='touch')center()})
+  window.addEventListener('pointercancel',center)
+  document.documentElement.addEventListener('pointerleave',center)
+  window.addEventListener('blur',center);motion.addEventListener('change',center)
  }
- function follow(e){
-  if(modal.open||e.pointerType==='touch')return
-  const box=face.getBoundingClientRect()
-  aim(Math.tanh((e.clientX-box.x-box.width/2)/(box.width*1.7)),Math.tanh((e.clientY-box.y-box.height/2)/(box.height*1.7)))
+ async function loadPhoto(){
+  if(!pic.src.endsWith('.svg')){await pic.decode();return pic}
+  const svg=await (await fetch(pic.src)).text()
+  const url=new DOMParser().parseFromString(svg,'image/svg+xml').querySelector('image').getAttribute('href')
+  if(!url.startsWith('data:image/webp;'))throw Error('Unexpected portrait format')
+  const image=new Image()
+  image.src=url;await image.decode();return image
  }
- function center(){aim(0,0)}
- window.addEventListener('pointermove',follow,{passive:true})
- document.documentElement.addEventListener('pointerleave',center)
- window.addEventListener('blur',center)
- motion.addEventListener('change',center)
- const intro=$('#intro')
- intro.addEventListener('pointerdown',e=>{if(e.pointerType==='touch')aim(.55,-.2)},{passive:true})
- intro.addEventListener('pointerup',e=>{if(e.pointerType==='touch')center()},{passive:true})
- intro.addEventListener('pointercancel',center,{passive:true})
+ loadPhoto().then(setup).catch(()=>{pic.style.opacity=1;canvas.style.opacity=0})
 }
 initPortrait()
 const lib=document.createElement('script')
